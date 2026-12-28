@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>OR Simulator - Real Patient Monitor</title>
+  <title>OR Simulator - K12 Patient Monitor</title>
   <style>
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0a0f14; }
     #hud {
@@ -11,7 +11,7 @@
       background: rgba(15, 23, 42, 0.88); color: #e2e8f0;
       font-family: Tahoma, Arial, sans-serif; font-size: 13px;
       padding: 10px 14px; border-radius: 8px; border: 1px solid rgba(148,163,184,0.3);
-      line-height: 1.6; pointer-events: none; max-width: 360px;
+      line-height: 1.6; pointer-events: none; max-width: 390px;
     }
     #hud b { color: #38bdf8; }
     #debug { font-size: 11px; color: #94a3b8; margin-top: 4px; }
@@ -78,133 +78,200 @@
     dirLight.position.set(5, 10, 7);
     scene.add(dirLight);
 
-    // ===== شاشة المونيتور الطبية الحقيقية (Waveforms + Vitals) =====
+    // ===== شاشة K12 مرتبطة بـ 3 أنظمة فقط: ECG (3 pads) + SpO2 + NIBP =====
     const monitorCanvas = document.createElement('canvas');
-    monitorCanvas.width = 1024;
-    monitorCanvas.height = 512;
+    monitorCanvas.width = 1280;
+    monitorCanvas.height = 720;
     const ctx = monitorCanvas.getContext('2d');
     const monitorTexture = new THREE.CanvasTexture(monitorCanvas);
     monitorTexture.flipY = false;
 
-    const waveWidth = 700;
+    const waveWidth = 830;
     let sweepX = 0;
     let timePhase = 0;
-    const ecgBuffer = new Float32Array(waveWidth);
-    const spo2Buffer = new Float32Array(waveWidth);
-    const respBuffer = new Float32Array(waveWidth);
+    let vitalTimer = 0;
 
-    function sampleECG(phase) {
+    let hrVal = 61;
+    let spo2Val = 98;
+    let prVal = 61;
+    let rrVal = 20;
+
+    const ecgIIBuf = new Float32Array(waveWidth);
+    const ecgIBuf = new Float32Array(waveWidth);
+    const ecgIIIBuf = new Float32Array(waveWidth);
+    const plethBuf = new Float32Array(waveWidth);
+    const respBuf = new Float32Array(waveWidth);
+
+    function sampleECG(phase, gain = 1.0) {
       const p = phase % 1.0;
-      if (p < 0.08) return Math.sin((p / 0.08) * Math.PI) * 0.15;          // P wave
-      if (p > 0.18 && p < 0.21) return -0.18;                                // Q
-      if (p >= 0.21 && p < 0.25) return Math.sin(((p - 0.21) / 0.04) * Math.PI) * 1.0; // R
-      if (p >= 0.25 && p < 0.29) return -0.32;                               // S
-      if (p > 0.38 && p < 0.54) return Math.sin(((p - 0.38) / 0.16) * Math.PI) * 0.28; // T wave
-      return 0;
+      let v = 0;
+      if (p < 0.09) v = Math.sin((p / 0.09) * Math.PI) * 0.16;
+      else if (p > 0.18 && p < 0.21) v = -0.18;
+      else if (p >= 0.21 && p < 0.25) v = Math.sin(((p - 0.21) / 0.04) * Math.PI) * 1.0;
+      else if (p >= 0.25 && p < 0.29) v = -0.34;
+      else if (p > 0.38 && p < 0.56) v = Math.sin(((p - 0.38) / 0.18) * Math.PI) * 0.30;
+      return v * gain;
     }
 
-    function sampleSpO2(phase) {
+    function samplePleth(phase) {
       const p = phase % 1.0;
-      if (p < 0.28) return Math.sin((p / 0.28) * Math.PI * 0.5);
-      if (p < 0.45) return 1.0 - ((p - 0.28) / 0.17) * 0.5;
-      if (p < 0.52) return 0.5 + Math.sin(((p - 0.45) / 0.07) * Math.PI) * 0.12;
-      return Math.max(0, 0.5 * (1 - (p - 0.52) / 0.48));
+      if (p < 0.24) return Math.sin((p / 0.24) * Math.PI * 0.5);
+      if (p < 0.42) return 1.0 - ((p - 0.24) / 0.18) * 0.48;
+      if (p < 0.52) return 0.52 + Math.sin(((p - 0.42) / 0.10) * Math.PI) * 0.14;
+      return Math.max(0, 0.52 * (1 - (p - 0.52) / 0.48));
     }
 
-    function drawMonitorFrame(dt) {
-      const ecgOk = attachedState.pad_RA && attachedState.pad_LA && attachedState.pad_LL;
+    function drawK12Monitor(dt) {
+      const leadsCount = ['pad_RA', 'pad_LA', 'pad_LL'].filter((k) => attachedState[k]).length;
+      const ecgOk = leadsCount === 3;
       const spo2Ok = attachedState.SpO2_oximeter;
       const nibpOk = attachedState.NIBP_cuff;
 
       timePhase += dt;
-      const step = Math.max(1, Math.round(dt * 140));
+      vitalTimer += dt;
+      if (vitalTimer >= 1.4) {
+        vitalTimer = 0;
+        const jitter = Math.floor(Math.random() * 5) - 2;
+        hrVal = Math.max(58, Math.min(69, 62 + jitter));
+        prVal = hrVal;
+        spo2Val = Math.random() < 0.22 ? 97 : 98;
+        rrVal = Math.max(18, Math.min(21, 20 + (Math.floor(Math.random() * 3) - 1)));
+      }
+
+      const activeRate = ecgOk ? hrVal : (spo2Ok ? prVal : 62);
+      const bps = activeRate / 60;
+      const step = Math.max(1, Math.round(dt * 155));
       for (let i = 0; i < step; i++) {
         const idx = (sweepX + i) % waveWidth;
-        const beatPhase = (timePhase + i * 0.006) * 1.23; // ~74 BPM
-        ecgBuffer[idx] = ecgOk ? sampleECG(beatPhase) : 0;
-        spo2Buffer[idx] = spo2Ok ? sampleSpO2(beatPhase - 0.12) : 0;
-        respBuffer[idx] = ecgOk ? Math.sin(timePhase * 1.6 + i * 0.008) * 0.7 : 0;
+        const beatPhase = (timePhase + i * 0.006) * bps;
+        ecgIIBuf[idx] = ecgOk ? sampleECG(beatPhase, 1.0) : 0;
+        ecgIBuf[idx] = ecgOk ? sampleECG(beatPhase + 0.015, 0.72) : 0;
+        ecgIIIBuf[idx] = ecgOk ? sampleECG(beatPhase - 0.01, 0.55) : 0;
+        plethBuf[idx] = spo2Ok ? samplePleth(beatPhase - 0.14) : 0;
+        respBuf[idx] = ecgOk ? Math.sin(timePhase * (rrVal / 60) * Math.PI * 2 + i * 0.005) * 0.75 : 0;
       }
       sweepX = (sweepX + step) % waveWidth;
 
-      // خلفية داكنة مع شريط علوي
-      ctx.fillStyle = '#03070b';
+      ctx.fillStyle = '#04070a';
       ctx.fillRect(0, 0, monitorCanvas.width, monitorCanvas.height);
 
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(0, 0, monitorCanvas.width, 46);
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = 'bold 20px monospace';
-      ctx.fillText('OR-01  |  ADULT  |  PATIENT MONITOR', 20, 30);
+      // شريط علوي K12
+      ctx.fillStyle = '#10161d';
+      ctx.fillRect(0, 0, monitorCanvas.width, 58);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = 'bold 24px monospace';
+      ctx.fillText('00000000   Adult      NoName', 20, 38);
 
-      // تنبيه إذا انقطعت أي قطعة
-      if (!ecgOk || !spo2Ok || !nibpOk) {
+      const missing = [];
+      if (!ecgOk) missing.push(`ECG ${leadsCount}/3`);
+      if (!spo2Ok) missing.push('SpO2');
+      if (!nibpOk) missing.push('NIBP');
+
+      if (missing.length) {
         ctx.fillStyle = '#dc2626';
-        ctx.fillRect(620, 8, 384, 30);
+        ctx.fillRect(540, 10, 420, 38);
         ctx.fillStyle = '#ffffff';
-        ctx.font = 'bold 18px monospace';
-        ctx.fillText('⚠ LEAD / SENSOR OFF', 680, 29);
+        ctx.font = 'bold 20px monospace';
+        ctx.fillText(`OFF: ${missing.join(' | ')}`, 562, 36);
+      } else {
+        ctx.fillStyle = '#16a34a';
+        ctx.fillRect(720, 10, 230, 38);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 20px monospace';
+        ctx.fillText('SENSORS: 3/3 OK', 748, 36);
       }
 
-      // خطوط الشبكة الفاصلة
-      ctx.strokeStyle = '#1e293b';
+      const rightX = 852;
+      ctx.strokeStyle = '#26323f';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(waveWidth + 16, 46);
-      ctx.lineTo(waveWidth + 16, 512);
-      ctx.moveTo(0, 200); ctx.lineTo(monitorCanvas.width, 200);
-      ctx.moveTo(0, 355); ctx.lineTo(monitorCanvas.width, 355);
+      ctx.moveTo(rightX, 58);
+      ctx.lineTo(rightX, 720);
+      [190, 315, 440, 565].forEach((y) => {
+        ctx.moveTo(0, y);
+        ctx.lineTo(rightX, y);
+      });
+      [255, 480, 625].forEach((y) => {
+        ctx.moveTo(rightX, y);
+        ctx.lineTo(1280, y);
+      });
       ctx.stroke();
 
-      // دالة رسم كل موجة مع مساحة مسح (Sweep Bar)
-      function drawWave(buffer, yCenter, amp, color, label) {
+      ctx.fillStyle = '#39ff4a';
+      ctx.font = '20px monospace';
+      ctx.fillText('25 mm/s  X1   MON      S-T +0.19 mV  HR', 240, 86);
+      ctx.fillStyle = '#facc15';
+      ctx.fillText('12.5 mm/s  X1', 210, 594);
+
+      function drawChannel(buf, yCenter, amp, color, label, gainText, stText) {
         ctx.fillStyle = color;
-        ctx.font = 'bold 18px monospace';
-        ctx.fillText(label, 14, yCenter - amp - 10);
+        ctx.font = 'bold 22px monospace';
+        ctx.fillText(label, 14, yCenter - amp - 18);
+        ctx.font = '18px monospace';
+        if (gainText) ctx.fillText(gainText, 14, yCenter + 14);
+        if (stText) ctx.fillText(stText, 755, yCenter - 18);
 
         ctx.strokeStyle = color;
-        ctx.lineWidth = 3.5;
+        ctx.lineWidth = 3.2;
         ctx.beginPath();
-        let started = false;
+        let penDown = false;
         for (let x = 0; x < waveWidth; x++) {
-          const distAhead = (x - sweepX + waveWidth) % waveWidth;
-          if (distAhead < 22) { started = false; continue; }
-          const y = yCenter - buffer[x] * amp;
-          if (!started) { ctx.moveTo(x + 8, y); started = true; }
-          else ctx.lineTo(x + 8, y);
+          const ahead = (x - sweepX + waveWidth) % waveWidth;
+          if (ahead < 26) { penDown = false; continue; }
+          const y = yCenter - buf[x] * amp;
+          if (!penDown) { ctx.moveTo(x + 14, y); penDown = true; }
+          else ctx.lineTo(x + 14, y);
         }
         ctx.stroke();
       }
 
-      drawWave(ecgBuffer, 140, 56, ecgOk ? '#00ff66' : '#ef4444', 'ECG  II');
-      drawWave(spo2Buffer, 300, 48, spo2Ok ? '#00e5ff' : '#475569', 'Pleth');
-      drawWave(respBuffer, 445, 36, ecgOk ? '#facc15' : '#475569', 'RESP');
+      drawChannel(ecgIIBuf, 148, 56, ecgOk ? '#39ff4a' : '#ef4444', 'II', '1 mV', ecgOk ? '+0.01' : '--');
+      drawChannel(ecgIBuf, 268, 42, ecgOk ? '#39ff4a' : '#ef4444', 'I', '1 mV', ecgOk ? '+0.02' : '--');
+      drawChannel(ecgIIIBuf, 388, 38, ecgOk ? '#39ff4a' : '#ef4444', 'III', '1 mV', ecgOk ? '+0.17' : '--');
+      drawChannel(plethBuf, 512, 46, spo2Ok ? '#ff6a2b' : '#475569', 'Pleth', '', '');
+      drawChannel(respBuf, 646, 44, ecgOk ? '#facc15' : '#475569', 'RESP', '', '');
 
-      // القراءات الرقمية على اليمين
-      const rx = waveWidth + 36;
+      // 1. ECG -> HR
+      ctx.fillStyle = ecgOk ? '#39ff4a' : '#ef4444';
+      ctx.font = 'bold 24px monospace';
+      ctx.fillText('HR', rightX + 18, 96);
+      ctx.font = 'bold 138px monospace';
+      ctx.fillText(ecgOk ? String(hrVal) : '--', rightX + 135, 224);
 
-      // HR / ECG
-      ctx.fillStyle = ecgOk ? '#00ff66' : '#ef4444';
-      ctx.font = 'bold 20px monospace';
-      ctx.fillText('HR  (bpm)', rx, 82);
-      ctx.font = 'bold 78px monospace';
-      ctx.fillText(ecgOk ? '74' : '--', rx, 165);
-
-      // SpO2
-      ctx.fillStyle = spo2Ok ? '#00e5ff' : '#475569';
-      ctx.font = 'bold 20px monospace';
-      ctx.fillText('SpO2  (%)', rx, 238);
-      ctx.font = 'bold 78px monospace';
-      ctx.fillText(spo2Ok ? '98' : '--', rx, 320);
-
-      // NIBP
-      ctx.fillStyle = nibpOk ? '#facc15' : '#475569';
-      ctx.font = 'bold 20px monospace';
-      ctx.fillText('NIBP (mmHg)', rx, 392);
-      ctx.font = 'bold 54px monospace';
-      ctx.fillText(nibpOk ? '120/80' : '--/--', rx, 462);
+      // 2. SpO2 -> %SpO2 & PR
+      ctx.fillStyle = spo2Ok ? '#ff6a2b' : '#475569';
+      ctx.font = 'bold 24px monospace';
+      ctx.fillText('%SpO2', rightX + 18, 290);
+      ctx.fillStyle = '#e2e8f0';
       ctx.font = '18px monospace';
-      ctx.fillText(nibpOk ? 'MAP (93)' : 'DISCONNECTED', rx, 494);
+      ctx.fillText('PI 2.3', rightX + 135, 290);
+      ctx.fillStyle = spo2Ok ? '#39ff4a' : '#475569';
+      ctx.fillText(`PR ${spo2Ok ? prVal : '--'}`, rightX + 315, 290);
+      ctx.fillStyle = spo2Ok ? '#ff6a2b' : '#475569';
+      ctx.font = 'bold 118px monospace';
+      ctx.fillText(spo2Ok ? String(spo2Val) : '--', rightX + 135, 412);
+
+      // 3. NIBP -> الضغط
+      ctx.fillStyle = nibpOk ? '#f8fafc' : '#64748b';
+      ctx.font = 'bold 22px monospace';
+      ctx.fillText('NIBP mmHg', rightX + 18, 474);
+      ctx.fillStyle = '#38bdf8';
+      ctx.font = 'bold 20px monospace';
+      ctx.fillText('MANU', rightX + 335, 474);
+      ctx.fillStyle = nibpOk ? '#f8fafc' : '#64748b';
+      ctx.font = 'bold 72px monospace';
+      ctx.fillText(nibpOk ? '118' : '--', rightX + 26, 550);
+      ctx.font = 'bold 64px monospace';
+      ctx.fillText(nibpOk ? '72' : '--', rightX + 250, 550);
+      ctx.font = '22px monospace';
+      ctx.fillText(nibpOk ? '(87)' : 'OFF', rightX + 350, 550);
+
+      // RR مرتبط فقط بالـ ECG
+      ctx.fillStyle = ecgOk ? '#facc15' : '#64748b';
+      ctx.font = 'bold 22px monospace';
+      ctx.fillText('RR', rightX + 18, 616);
+      ctx.font = 'bold 76px monospace';
+      ctx.fillText(ecgOk ? String(rrVal) : '--', rightX + 235, 678);
 
       monitorTexture.needsUpdate = true;
     }
@@ -255,9 +322,16 @@
     }
 
     function updateHudDebug() {
-      const attachedList = Object.entries(attachedState).filter(([, v]) => v).map(([k]) => k);
+      const ecgOk = attachedState.pad_RA && attachedState.pad_LA && attachedState.pad_LL;
+      const spo2Ok = attachedState.SpO2_oximeter;
+      const nibpOk = attachedState.NIBP_cuff;
+      const activeGroups = [
+        ecgOk ? 'ECG' : null,
+        spo2Ok ? 'SpO2' : null,
+        nibpOk ? 'NIBP' : null
+      ].filter(Boolean);
       document.getElementById('debug').textContent =
-        `Attached (${attachedList.length}/5): ${attachedList.join(', ') || 'none'}`;
+        `Active Groups (${activeGroups.length}/3): ${activeGroups.join(', ') || 'none'}`;
     }
 
     function bindSceneSensors(model) {
@@ -409,7 +483,7 @@
       requestAnimationFrame(animate);
       const dt = Math.min(0.05, (now - lastTime) / 1000);
       lastTime = now;
-      drawMonitorFrame(dt);
+      drawK12Monitor(dt);
       controls.update();
       renderer.render(scene, camera);
     }
