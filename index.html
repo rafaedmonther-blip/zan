@@ -87,6 +87,8 @@
 
     let useBackSide = false;
     let screenMaterial = null;
+    // تحكم مستقل بقلب مربعات الأرقام فقط (مفتاح N يبدّلها)
+    let mirrorNumBoxes = true;
 
     const waveWidth = 664;
     let sweepX = 0;
@@ -123,19 +125,35 @@
       return Math.max(0, 0.52 * (1 - (p - 0.52) / 0.48));
     }
 
-    // رسم النصوص والأرقام مقلوبة أفقياً لتصحيح انعكاس UV في Monitor_screen.001
     function drawText(text, x, y, font, color, align = 'left') {
       ctx.save();
       ctx.font = font;
       ctx.fillStyle = color;
       ctx.textAlign = align;
       ctx.textBaseline = 'alphabetic';
-      const w = ctx.measureText(text).width;
-      const anchorX = align === 'right' ? x - w / 2 : (align === 'center' ? x : x + w / 2);
-      ctx.translate(anchorX, y);
-      ctx.scale(-1, 1);
-      ctx.textAlign = 'center';
-      ctx.fillText(text, 0, 0);
+      ctx.fillText(text, x, y);
+      ctx.restore();
+    }
+
+    // رسم مربع رقم مستقل مع إمكانية قلب محتوى المربع فقط
+    function drawNumBox(text, x, y, w, h, font, color, align = 'right') {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, y, w, h);
+      ctx.clip();
+
+      if (mirrorNumBoxes) {
+        ctx.translate(x + w / 2, y + h / 2);
+        ctx.scale(-1, 1);
+        ctx.translate(-(x + w / 2), -(y + h / 2));
+      }
+
+      ctx.font = font;
+      ctx.fillStyle = color;
+      ctx.textBaseline = 'alphabetic';
+      const drawX = align === 'right' ? x + w - 8 : (align === 'center' ? x + w / 2 : x + 8);
+      ctx.textAlign = align;
+      ctx.fillText(text, drawX, y + h - 10);
       ctx.restore();
     }
 
@@ -237,30 +255,30 @@
       drawChannel(plethBuf, 364, 32, spo2Ok ? '#ff6a2b' : '#475569', 'Pleth', '', '');
       drawChannel(respBuf, 460, 30, ecgOk ? '#facc15' : '#475569', 'RESP', '', '');
 
-      // 1. HR (مرتبط بالـ ECG فقط)
+      // 1. HR (مربع الرقم فقط)
       const hrColor = ecgOk ? '#39ff4a' : '#ef4444';
       drawText('HR', rightX + 14, 68, 'bold 18px monospace', hrColor);
-      drawText(ecgOk ? String(hrVal) : '--', rightX + 110, 160, 'bold 96px monospace', hrColor);
+      drawNumBox(ecgOk ? String(hrVal) : '--', rightX + 70, 52, 260, 122, 'bold 96px monospace', hrColor, 'right');
 
-      // 2. SpO2 + PR (مرتبط بالـ SpO2 فقط)
+      // 2. SpO2 + PR (مربع الرقم فقط)
       const spo2Color = spo2Ok ? '#ff6a2b' : '#475569';
       drawText('%SpO2', rightX + 14, 206, 'bold 18px monospace', spo2Color);
       drawText('PI 2.3', rightX + 110, 206, '14px monospace', '#e2e8f0');
       drawText(`PR ${spo2Ok ? prVal : '--'}`, rightX + 250, 206, '14px monospace', spo2Ok ? '#39ff4a' : '#475569');
-      drawText(spo2Ok ? String(spo2Val) : '--', rightX + 110, 294, 'bold 84px monospace', spo2Color);
+      drawNumBox(spo2Ok ? String(spo2Val) : '--', rightX + 70, 214, 260, 118, 'bold 84px monospace', spo2Color, 'right');
 
-      // 3. NIBP (مرتبط بالكف فقط)
+      // 3. NIBP (مربعات الضغط فقط)
       const nibpColor = nibpOk ? '#f8fafc' : '#64748b';
       drawText('NIBP mmHg', rightX + 14, 336, 'bold 16px monospace', nibpColor);
       drawText('MANU', rightX + 265, 336, 'bold 15px monospace', '#38bdf8');
-      drawText(nibpOk ? '118' : '--', rightX + 20, 392, 'bold 52px monospace', nibpColor);
-      drawText(nibpOk ? '72' : '--', rightX + 195, 392, 'bold 46px monospace', nibpColor);
-      drawText(nibpOk ? '(87)' : 'OFF', rightX + 275, 392, '16px monospace', nibpColor);
+      drawNumBox(nibpOk ? '118' : '--', rightX + 10, 344, 155, 58, 'bold 52px monospace', nibpColor, 'center');
+      drawNumBox(nibpOk ? '72' : '--', rightX + 170, 344, 105, 58, 'bold 46px monospace', nibpColor, 'center');
+      drawNumBox(nibpOk ? '(87)' : 'OFF', rightX + 275, 344, 62, 58, '16px monospace', nibpColor, 'center');
 
-      // 4. RR (مرتبط بالـ ECG فقط)
+      // 4. RR (مربع الرقم فقط)
       const rrColor = ecgOk ? '#facc15' : '#64748b';
       drawText('RR', rightX + 14, 438, 'bold 16px monospace', rrColor);
-      drawText(ecgOk ? String(rrVal) : '--', rightX + 185, 484, 'bold 54px monospace', rrColor);
+      drawNumBox(ecgOk ? String(rrVal) : '--', rightX + 120, 444, 210, 62, 'bold 54px monospace', rrColor, 'right');
 
       monitorTexture.needsUpdate = true;
     }
@@ -478,7 +496,10 @@
     });
 
     window.addEventListener('keydown', (e) => {
-      if (e.key.toLowerCase() === 'b' && screenMaterial) {
+      const k = e.key.toLowerCase();
+      if (k === 'n') {
+        mirrorNumBoxes = !mirrorNumBoxes;
+      } else if (k === 'b' && screenMaterial) {
         useBackSide = !useBackSide;
         screenMaterial.side = useBackSide ? THREE.BackSide : THREE.FrontSide;
         screenMaterial.needsUpdate = true;
