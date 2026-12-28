@@ -70,7 +70,7 @@
     dirLight.position.set(5, 10, 7);
     scene.add(dirLight);
 
-    // ===== شاشة K12 بمقاس 1024x512 (الوضع القديم للشاشة بدون قلب) =====
+    // ===== شاشة K12 بمقاس 1024x512 =====
     const monitorCanvas = document.createElement('canvas');
     monitorCanvas.width = 1024;
     monitorCanvas.height = 512;
@@ -123,13 +123,19 @@
       return Math.max(0, 0.52 * (1 - (p - 0.52) / 0.48));
     }
 
+    // رسم النصوص والأرقام مقلوبة أفقياً لتصحيح انعكاس UV في Monitor_screen.001
     function drawText(text, x, y, font, color, align = 'left') {
       ctx.save();
       ctx.font = font;
       ctx.fillStyle = color;
       ctx.textAlign = align;
       ctx.textBaseline = 'alphabetic';
-      ctx.fillText(text, x, y);
+      const w = ctx.measureText(text).width;
+      const anchorX = align === 'right' ? x - w / 2 : (align === 'center' ? x : x + w / 2);
+      ctx.translate(anchorX, y);
+      ctx.scale(-1, 1);
+      ctx.textAlign = 'center';
+      ctx.fillText(text, 0, 0);
       ctx.restore();
     }
 
@@ -338,7 +344,6 @@
       draggableObjects.length = 0;
       model.updateMatrixWorld(true);
 
-      // تلوين المريض بلون بشرة واضح بدل الأسود (بسبب غياب pat_Patient.png)
       const skinMaterial = new THREE.MeshLambertMaterial({ color: 0xdcb898 });
       model.traverse((obj) => {
         if (!obj.isMesh) return;
