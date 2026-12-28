@@ -3,15 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>OR Simulator - Three.js</title>
+  <title>OR Simulator - Real Patient Monitor</title>
   <style>
-    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #11161d; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0a0f14; }
     #hud {
       position: fixed; top: 12px; right: 12px; z-index: 10;
       background: rgba(15, 23, 42, 0.88); color: #e2e8f0;
       font-family: Tahoma, Arial, sans-serif; font-size: 13px;
       padding: 10px 14px; border-radius: 8px; border: 1px solid rgba(148,163,184,0.3);
-      line-height: 1.6; pointer-events: none; max-width: 340px;
+      line-height: 1.6; pointer-events: none; max-width: 360px;
     }
     #hud b { color: #38bdf8; }
     #debug { font-size: 11px; color: #94a3b8; margin-top: 4px; }
@@ -27,7 +27,7 @@
 </head>
 <body>
   <div id="hud">
-    <div><b>السحب:</b> اضغط واسحب القطع الطبية</div>
+    <div><b>السحب:</b> اسحب القطعة بعيداً لفصلها، ورجّعها لتركيبها</div>
     <div id="status">الحالة: جاري تحميل الموديل...</div>
     <div id="debug"></div>
   </div>
@@ -38,24 +38,25 @@
     import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 
     const MODEL_PATH = './operating_room.fbx';
-    const SNAP_DISTANCE = 1.5;
+    const DETACH_DISTANCE = 0.25;
+    const SNAP_DISTANCE = 1.8;
 
     const SENSOR_CONFIG = {
-      NIBP_cuff:     { aliases: ['NIBP_cuff', 'nibp_cuff', 'NIBP'], socketAliases: ['Socket_NIBP', 'socket_nibp', 'NIBP_Socket'] },
-      SpO2_oximeter: { aliases: ['SpO2_oximeter', 'spo2_oximeter', 'SpO2'], socketAliases: ['Socket_SpO2', 'socket_spo2', 'SpO2_Socket'] },
-      pad_RA:        { aliases: ['pad_RA', 'ECG_RA', 'ecg_ra'], socketAliases: ['Socket_RA', 'socket_ra', 'RA_Socket'] },
-      pad_LA:        { aliases: ['pad_LA', 'ECG_LA', 'ecg_la'], socketAliases: ['Socket_LA', 'socket_la', 'LA_Socket'] },
-      pad_LL:        { aliases: ['pad_LL', 'ECG_LL', 'ecg_ll'], socketAliases: ['Socket_LL', 'socket_ll', 'LL_Socket'] }
+      NIBP_cuff:     { aliases: ['NIBP_cuff', 'nibp_cuff', 'NIBP'], socketKeywords: ['nibp'] },
+      SpO2_oximeter: { aliases: ['SpO2_oximeter', 'spo2_oximeter', 'SpO2'], socketKeywords: ['spo2'] },
+      pad_RA:        { aliases: ['pad_RA', 'ECG_RA', 'ecg_ra'], socketKeywords: ['ra', 'ecg_ra'] },
+      pad_LA:        { aliases: ['pad_LA', 'ECG_LA', 'ecg_la'], socketKeywords: ['la', 'ecg_la'] },
+      pad_LL:        { aliases: ['pad_LL', 'ECG_LL', 'ecg_ll'], socketKeywords: ['ll', 'ecg_ll'] }
     };
 
     const MONITOR_ALIASES = ['Monitor_Screen', 'monitor_screen', 'Monitor', 'Screen', 'BlackScreen'];
 
     const attachedState = {
-      NIBP_cuff: false,
-      SpO2_oximeter: false,
-      pad_RA: false,
-      pad_LA: false,
-      pad_LL: false
+      NIBP_cuff: true,
+      SpO2_oximeter: true,
+      pad_RA: true,
+      pad_LA: true,
+      pad_LL: true
     };
 
     const scene = new THREE.Scene();
@@ -77,41 +78,140 @@
     dirLight.position.set(5, 10, 7);
     scene.add(dirLight);
 
+    // ===== شاشة المونيتور الطبية الحقيقية (Waveforms + Vitals) =====
     const monitorCanvas = document.createElement('canvas');
-    monitorCanvas.width = 512;
-    monitorCanvas.height = 256;
-    const monitorCtx = monitorCanvas.getContext('2d');
+    monitorCanvas.width = 1024;
+    monitorCanvas.height = 512;
+    const ctx = monitorCanvas.getContext('2d');
     const monitorTexture = new THREE.CanvasTexture(monitorCanvas);
     monitorTexture.flipY = false;
 
-    function redrawMonitor() {
-      monitorCtx.fillStyle = '#06131a';
-      monitorCtx.fillRect(0, 0, monitorCanvas.width, monitorCanvas.height);
+    const waveWidth = 700;
+    let sweepX = 0;
+    let timePhase = 0;
+    const ecgBuffer = new Float32Array(waveWidth);
+    const spo2Buffer = new Float32Array(waveWidth);
+    const respBuffer = new Float32Array(waveWidth);
 
-      monitorCtx.strokeStyle = '#38bdf8';
-      monitorCtx.lineWidth = 4;
-      monitorCtx.strokeRect(8, 8, monitorCanvas.width - 16, monitorCanvas.height - 16);
+    function sampleECG(phase) {
+      const p = phase % 1.0;
+      if (p < 0.08) return Math.sin((p / 0.08) * Math.PI) * 0.15;          // P wave
+      if (p > 0.18 && p < 0.21) return -0.18;                                // Q
+      if (p >= 0.21 && p < 0.25) return Math.sin(((p - 0.21) / 0.04) * Math.PI) * 1.0; // R
+      if (p >= 0.25 && p < 0.29) return -0.32;                               // S
+      if (p > 0.38 && p < 0.54) return Math.sin(((p - 0.38) / 0.16) * Math.PI) * 0.28; // T wave
+      return 0;
+    }
 
-      monitorCtx.fillStyle = '#38bdf8';
-      monitorCtx.font = 'bold 28px monospace';
-      monitorCtx.fillText('PATIENT MONITOR', 28, 52);
+    function sampleSpO2(phase) {
+      const p = phase % 1.0;
+      if (p < 0.28) return Math.sin((p / 0.28) * Math.PI * 0.5);
+      if (p < 0.45) return 1.0 - ((p - 0.28) / 0.17) * 0.5;
+      if (p < 0.52) return 0.5 + Math.sin(((p - 0.45) / 0.07) * Math.PI) * 0.12;
+      return Math.max(0, 0.5 * (1 - (p - 0.52) / 0.48));
+    }
 
-      const ecgReady = attachedState.pad_RA && attachedState.pad_LA && attachedState.pad_LL;
-      monitorCtx.fillStyle = ecgReady ? '#22c55e' : '#f59e0b';
-      monitorCtx.fillText(`ECG: ${ecgReady ? '74 BPM' : '--'}`, 28, 108);
+    function drawMonitorFrame(dt) {
+      const ecgOk = attachedState.pad_RA && attachedState.pad_LA && attachedState.pad_LL;
+      const spo2Ok = attachedState.SpO2_oximeter;
+      const nibpOk = attachedState.NIBP_cuff;
 
-      monitorCtx.fillStyle = attachedState.NIBP_cuff ? '#eab308' : '#64748b';
-      monitorCtx.fillText(`NIBP: ${attachedState.NIBP_cuff ? '120/80' : '--/--'}`, 28, 160);
+      timePhase += dt;
+      const step = Math.max(1, Math.round(dt * 140));
+      for (let i = 0; i < step; i++) {
+        const idx = (sweepX + i) % waveWidth;
+        const beatPhase = (timePhase + i * 0.006) * 1.23; // ~74 BPM
+        ecgBuffer[idx] = ecgOk ? sampleECG(beatPhase) : 0;
+        spo2Buffer[idx] = spo2Ok ? sampleSpO2(beatPhase - 0.12) : 0;
+        respBuffer[idx] = ecgOk ? Math.sin(timePhase * 1.6 + i * 0.008) * 0.7 : 0;
+      }
+      sweepX = (sweepX + step) % waveWidth;
 
-      monitorCtx.fillStyle = attachedState.SpO2_oximeter ? '#06b6d4' : '#64748b';
-      monitorCtx.fillText(`SpO2: ${attachedState.SpO2_oximeter ? '98%' : '--%'}`, 28, 212);
+      // خلفية داكنة مع شريط علوي
+      ctx.fillStyle = '#03070b';
+      ctx.fillRect(0, 0, monitorCanvas.width, monitorCanvas.height);
+
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, monitorCanvas.width, 46);
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = 'bold 20px monospace';
+      ctx.fillText('OR-01  |  ADULT  |  PATIENT MONITOR', 20, 30);
+
+      // تنبيه إذا انقطعت أي قطعة
+      if (!ecgOk || !spo2Ok || !nibpOk) {
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(620, 8, 384, 30);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 18px monospace';
+        ctx.fillText('⚠ LEAD / SENSOR OFF', 680, 29);
+      }
+
+      // خطوط الشبكة الفاصلة
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(waveWidth + 16, 46);
+      ctx.lineTo(waveWidth + 16, 512);
+      ctx.moveTo(0, 200); ctx.lineTo(monitorCanvas.width, 200);
+      ctx.moveTo(0, 355); ctx.lineTo(monitorCanvas.width, 355);
+      ctx.stroke();
+
+      // دالة رسم كل موجة مع مساحة مسح (Sweep Bar)
+      function drawWave(buffer, yCenter, amp, color, label) {
+        ctx.fillStyle = color;
+        ctx.font = 'bold 18px monospace';
+        ctx.fillText(label, 14, yCenter - amp - 10);
+
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        let started = false;
+        for (let x = 0; x < waveWidth; x++) {
+          const distAhead = (x - sweepX + waveWidth) % waveWidth;
+          if (distAhead < 22) { started = false; continue; }
+          const y = yCenter - buffer[x] * amp;
+          if (!started) { ctx.moveTo(x + 8, y); started = true; }
+          else ctx.lineTo(x + 8, y);
+        }
+        ctx.stroke();
+      }
+
+      drawWave(ecgBuffer, 140, 56, ecgOk ? '#00ff66' : '#ef4444', 'ECG  II');
+      drawWave(spo2Buffer, 300, 48, spo2Ok ? '#00e5ff' : '#475569', 'Pleth');
+      drawWave(respBuffer, 445, 36, ecgOk ? '#facc15' : '#475569', 'RESP');
+
+      // القراءات الرقمية على اليمين
+      const rx = waveWidth + 36;
+
+      // HR / ECG
+      ctx.fillStyle = ecgOk ? '#00ff66' : '#ef4444';
+      ctx.font = 'bold 20px monospace';
+      ctx.fillText('HR  (bpm)', rx, 82);
+      ctx.font = 'bold 78px monospace';
+      ctx.fillText(ecgOk ? '74' : '--', rx, 165);
+
+      // SpO2
+      ctx.fillStyle = spo2Ok ? '#00e5ff' : '#475569';
+      ctx.font = 'bold 20px monospace';
+      ctx.fillText('SpO2  (%)', rx, 238);
+      ctx.font = 'bold 78px monospace';
+      ctx.fillText(spo2Ok ? '98' : '--', rx, 320);
+
+      // NIBP
+      ctx.fillStyle = nibpOk ? '#facc15' : '#475569';
+      ctx.font = 'bold 20px monospace';
+      ctx.fillText('NIBP (mmHg)', rx, 392);
+      ctx.font = 'bold 54px monospace';
+      ctx.fillText(nibpOk ? '120/80' : '--/--', rx, 462);
+      ctx.font = '18px monospace';
+      ctx.fillText(nibpOk ? 'MAP (93)' : 'DISCONNECTED', rx, 494);
 
       monitorTexture.needsUpdate = true;
     }
-    redrawMonitor();
 
     const draggableObjects = [];
     const sockets = {};
+    const initialWorldPositions = {};
 
     function findByAliases(root, aliases) {
       const lowerSet = new Set(aliases.map((a) => a.toLowerCase()));
@@ -119,6 +219,20 @@
       root.traverse((obj) => {
         if (!found && obj.name && lowerSet.has(obj.name.toLowerCase())) {
           found = obj;
+        }
+      });
+      return found;
+    }
+
+    function findSocketByKeywords(root, keywords, excludeObj) {
+      let found = null;
+      root.traverse((obj) => {
+        if (found || !obj.name || obj === excludeObj) return;
+        const n = obj.name.toLowerCase();
+        if (n.includes('socket') || n.includes('port') || n.includes('target')) {
+          if (keywords.some((k) => n.includes(k))) {
+            found = obj;
+          }
         }
       });
       return found;
@@ -140,10 +254,18 @@
       return applied;
     }
 
+    function updateHudDebug() {
+      const attachedList = Object.entries(attachedState).filter(([, v]) => v).map(([k]) => k);
+      document.getElementById('debug').textContent =
+        `Attached (${attachedList.length}/5): ${attachedList.join(', ') || 'none'}`;
+    }
+
     function bindSceneSensors(model) {
       draggableObjects.length = 0;
       const foundSockets = [];
       const foundSensors = [];
+
+      model.updateMatrixWorld(true);
 
       model.traverse((obj) => {
         if (obj.isMesh && obj.material) {
@@ -161,25 +283,24 @@
 
       Object.entries(SENSOR_CONFIG).forEach(([sensorKey, cfg]) => {
         const sensorObj = findByAliases(model, cfg.aliases);
-        const socketObj = findByAliases(model, cfg.socketAliases);
-
         if (sensorObj) {
           sensorObj.userData.sensorKey = sensorKey;
           draggableObjects.push(sensorObj);
           foundSensors.push(sensorKey);
+          initialWorldPositions[sensorKey] = sensorObj.getWorldPosition(new THREE.Vector3());
+          attachedState[sensorKey] = true;
         }
+
+        const socketObj = findSocketByKeywords(model, cfg.socketKeywords, sensorObj);
         if (socketObj) {
           sockets[sensorKey] = socketObj;
           foundSockets.push(sensorKey);
         }
       });
 
-      console.log('BIND REPORT:', { screenOk, screenName: screenObj?.name, foundSensors, foundSockets });
-
       document.getElementById('status').textContent =
         `القطع: ${foundSensors.length}/5 | Sockets: ${foundSockets.length}/5 | الشاشة: ${screenOk ? 'OK' : 'MISSING'}`;
-      document.getElementById('debug').textContent =
-        `Attached: ${Object.entries(attachedState).filter(([, v]) => v).map(([k]) => k).join(', ') || 'none'}`;
+      updateHudDebug();
     }
 
     const loader = new FBXLoader();
@@ -256,22 +377,23 @@
       if (!activeSensor) return;
       const key = activeSensor.userData.sensorKey;
       const socket = sockets[key];
+      const currentWorld = activeSensor.getWorldPosition(new THREE.Vector3());
 
       if (socket) {
-        const sPos = activeSensor.getWorldPosition(new THREE.Vector3());
-        const tPos = socket.getWorldPosition(new THREE.Vector3());
-        const dist = sPos.distanceTo(tPos);
-        console.log('DROP:', key, 'dist=', dist.toFixed(3));
-        if (dist <= SNAP_DISTANCE) {
+        const socketWorld = socket.getWorldPosition(new THREE.Vector3());
+        if (currentWorld.distanceTo(socketWorld) <= SNAP_DISTANCE) {
           const parent = activeSensor.parent || scene;
-          activeSensor.position.copy(parent.worldToLocal(tPos));
+          activeSensor.position.copy(parent.worldToLocal(socketWorld));
           attachedState[key] = true;
-          redrawMonitor();
-          document.getElementById('debug').textContent =
-            `Attached: ${Object.entries(attachedState).filter(([, v]) => v).map(([k]) => k).join(', ')}`;
+        } else {
+          attachedState[key] = false;
         }
+      } else if (initialWorldPositions[key]) {
+        const distFromOrigin = currentWorld.distanceTo(initialWorldPositions[key]);
+        attachedState[key] = distFromOrigin <= DETACH_DISTANCE;
       }
 
+      updateHudDebug();
       activeSensor = null;
       controls.enabled = true;
     });
@@ -282,12 +404,16 @@
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
-    function animate() {
+    let lastTime = performance.now();
+    function animate(now) {
       requestAnimationFrame(animate);
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      drawMonitorFrame(dt);
       controls.update();
       renderer.render(scene, camera);
     }
-    animate();
+    requestAnimationFrame(animate);
   </script>
 </body>
 </html>
