@@ -87,8 +87,8 @@
 
     let useBackSide = false;
     let screenMaterial = null;
-    // افتراضياً بدون قلب حتى يقرأ الرقم طبيعي؛ مفتاح N يقلبه بمكانه
-    let mirrorNumBoxes = false;
+    // قلب الأرقام عمودياً (وجهًا على عقب) مع بقاء مكانها وترتيبها
+    const upsideDownNumBoxes = true;
 
     const waveWidth = 664;
     let sweepX = 0;
@@ -135,7 +135,7 @@
       ctx.restore();
     }
 
-    // رسم مربع الرقم مع قلب داخلي حول مركزه الحقيقي (بدون إزاحة للجهة الثانية)
+    // قلب الرقم عمودياً (وجهًا على عقب) حول مركزه بدون تغيير ترتيبه أو مكانه
     function drawNumBox(text, x, y, w, h, font, color, align = 'right') {
       ctx.save();
       ctx.beginPath();
@@ -153,12 +153,17 @@
       else if (align === 'center') startX = x + (w - textWidth) / 2;
 
       const baselineY = y + h - 10;
+      const metrics = ctx.measureText(text);
+      const ascent = metrics.actualBoundingBoxAscent || parseInt(font, 10) * 0.72;
+      const descent = metrics.actualBoundingBoxDescent || parseInt(font, 10) * 0.18;
       const centerX = startX + textWidth / 2;
+      const centerY = baselineY - (ascent - descent) / 2;
 
-      if (mirrorNumBoxes) {
-        ctx.translate(centerX, baselineY);
-        ctx.scale(-1, 1);
+      if (upsideDownNumBoxes) {
+        ctx.translate(centerX, centerY);
+        ctx.scale(1, -1);
         ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
         ctx.fillText(text, 0, 0);
       } else {
         ctx.fillText(text, startX, baselineY);
@@ -505,10 +510,7 @@
     });
 
     window.addEventListener('keydown', (e) => {
-      const k = e.key.toLowerCase();
-      if (k === 'n') {
-        mirrorNumBoxes = !mirrorNumBoxes;
-      } else if (k === 'b' && screenMaterial) {
+      if (e.key.toLowerCase() === 'b' && screenMaterial) {
         useBackSide = !useBackSide;
         screenMaterial.side = useBackSide ? THREE.BackSide : THREE.FrontSide;
         screenMaterial.needsUpdate = true;
