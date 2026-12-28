@@ -11,7 +11,7 @@
       background: rgba(15, 23, 42, 0.88); color: #e2e8f0;
       font-family: Tahoma, Arial, sans-serif; font-size: 13px;
       padding: 10px 14px; border-radius: 8px; border: 1px solid rgba(148,163,184,0.3);
-      line-height: 1.6; pointer-events: none; max-width: 410px;
+      line-height: 1.6; pointer-events: none; max-width: 440px;
     }
     #hud b { color: #38bdf8; }
     #debug { font-size: 11px; color: #94a3b8; margin-top: 4px; }
@@ -27,7 +27,7 @@
 </head>
 <body>
   <div id="hud">
-    <div><b>السحب:</b> اسحب القطعة لفصلها/تركيبها | <b>U:</b> قلب أفقي | <b>V:</b> قلب عمودي</div>
+    <div><b>السحب:</b> فصل/تركيب | <b>U:</b> أفقي | <b>V:</b> عمودي | <b>B:</b> وجه أمامي/خلفي</div>
     <div id="status">الحالة: جاري تحميل الموديل...</div>
     <div id="debug"></div>
   </div>
@@ -78,16 +78,21 @@
     dirLight.position.set(5, 10, 7);
     scene.add(dirLight);
 
-    // ===== شاشة K12 مرتبطة بـ 3 أنظمة فقط: ECG (3 pads) + SpO2 + NIBP =====
+    // ===== شاشة K12 بمقاس 1024x512 لتجنب Resize في WebGL1 =====
     const monitorCanvas = document.createElement('canvas');
-    monitorCanvas.width = 1280;
-    monitorCanvas.height = 720;
+    monitorCanvas.width = 1024;
+    monitorCanvas.height = 512;
     const ctx = monitorCanvas.getContext('2d');
     const monitorTexture = new THREE.CanvasTexture(monitorCanvas);
     monitorTexture.flipY = false;
+    monitorTexture.generateMipmaps = false;
+    monitorTexture.minFilter = THREE.LinearFilter;
+    monitorTexture.magFilter = THREE.LinearFilter;
 
     let flipX = false;
     let flipY = false;
+    let useBackSide = false;
+    let screenMaterial = null;
 
     function applyTextureFlip() {
       monitorTexture.wrapS = THREE.RepeatWrapping;
@@ -99,7 +104,7 @@
       monitorTexture.needsUpdate = true;
     }
 
-    const waveWidth = 830;
+    const waveWidth = 664;
     let sweepX = 0;
     let timePhase = 0;
     let vitalTimer = 0;
@@ -153,7 +158,7 @@
 
       const activeRate = ecgOk ? hrVal : (spo2Ok ? prVal : 62);
       const bps = activeRate / 60;
-      const step = Math.max(1, Math.round(dt * 155));
+      const step = Math.max(1, Math.round(dt * 130));
       for (let i = 0; i < step; i++) {
         const idx = (sweepX + i) % waveWidth;
         const beatPhase = (timePhase + i * 0.006) * bps;
@@ -166,13 +171,13 @@
       sweepX = (sweepX + step) % waveWidth;
 
       ctx.fillStyle = '#04070a';
-      ctx.fillRect(0, 0, monitorCanvas.width, monitorCanvas.height);
+      ctx.fillRect(0, 0, 1024, 512);
 
       ctx.fillStyle = '#10161d';
-      ctx.fillRect(0, 0, monitorCanvas.width, 58);
+      ctx.fillRect(0, 0, 1024, 42);
       ctx.fillStyle = '#e2e8f0';
-      ctx.font = 'bold 24px monospace';
-      ctx.fillText('00000000   Adult      NoName', 20, 38);
+      ctx.font = 'bold 18px monospace';
+      ctx.fillText('00000000  Adult  NoName', 16, 28);
 
       const missing = [];
       if (!ecgOk) missing.push(`ECG ${leadsCount}/3`);
@@ -181,105 +186,105 @@
 
       if (missing.length) {
         ctx.fillStyle = '#dc2626';
-        ctx.fillRect(540, 10, 420, 38);
+        ctx.fillRect(430, 7, 330, 28);
         ctx.fillStyle = '#ffffff';
-        ctx.font = 'bold 20px monospace';
-        ctx.fillText(`OFF: ${missing.join(' | ')}`, 562, 36);
+        ctx.font = 'bold 15px monospace';
+        ctx.fillText(`OFF: ${missing.join(' | ')}`, 445, 26);
       } else {
         ctx.fillStyle = '#16a34a';
-        ctx.fillRect(720, 10, 230, 38);
+        ctx.fillRect(580, 7, 180, 28);
         ctx.fillStyle = '#ffffff';
-        ctx.font = 'bold 20px monospace';
-        ctx.fillText('SENSORS: 3/3 OK', 748, 36);
+        ctx.font = 'bold 15px monospace';
+        ctx.fillText('SENSORS: 3/3 OK', 598, 26);
       }
 
-      const rightX = 852;
+      const rightX = 682;
       ctx.strokeStyle = '#26323f';
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.moveTo(rightX, 58);
-      ctx.lineTo(rightX, 720);
-      [190, 315, 440, 565].forEach((y) => {
+      ctx.moveTo(rightX, 42);
+      ctx.lineTo(rightX, 512);
+      [135, 224, 313, 402].forEach((y) => {
         ctx.moveTo(0, y);
         ctx.lineTo(rightX, y);
       });
-      [255, 480, 625].forEach((y) => {
+      [182, 342, 444].forEach((y) => {
         ctx.moveTo(rightX, y);
-        ctx.lineTo(1280, y);
+        ctx.lineTo(1024, y);
       });
       ctx.stroke();
 
       ctx.fillStyle = '#39ff4a';
-      ctx.font = '20px monospace';
-      ctx.fillText('25 mm/s  X1   MON      S-T +0.19 mV  HR', 240, 86);
+      ctx.font = '14px monospace';
+      ctx.fillText('25 mm/s X1 MON  S-T +0.19', 190, 62);
       ctx.fillStyle = '#facc15';
-      ctx.fillText('12.5 mm/s  X1', 210, 594);
+      ctx.fillText('12.5 mm/s X1', 168, 422);
 
       function drawChannel(buf, yCenter, amp, color, label, gainText, stText) {
         ctx.fillStyle = color;
-        ctx.font = 'bold 22px monospace';
-        ctx.fillText(label, 14, yCenter - amp - 18);
-        ctx.font = '18px monospace';
-        if (gainText) ctx.fillText(gainText, 14, yCenter + 14);
-        if (stText) ctx.fillText(stText, 755, yCenter - 18);
+        ctx.font = 'bold 16px monospace';
+        ctx.fillText(label, 10, yCenter - amp - 12);
+        ctx.font = '13px monospace';
+        if (gainText) ctx.fillText(gainText, 10, yCenter + 10);
+        if (stText) ctx.fillText(stText, 600, yCenter - 12);
 
         ctx.strokeStyle = color;
-        ctx.lineWidth = 3.2;
+        ctx.lineWidth = 2.6;
         ctx.beginPath();
         let penDown = false;
         for (let x = 0; x < waveWidth; x++) {
           const ahead = (x - sweepX + waveWidth) % waveWidth;
-          if (ahead < 26) { penDown = false; continue; }
+          if (ahead < 20) { penDown = false; continue; }
           const y = yCenter - buf[x] * amp;
-          if (!penDown) { ctx.moveTo(x + 14, y); penDown = true; }
-          else ctx.lineTo(x + 14, y);
+          if (!penDown) { ctx.moveTo(x + 12, y); penDown = true; }
+          else ctx.lineTo(x + 12, y);
         }
         ctx.stroke();
       }
 
-      drawChannel(ecgIIBuf, 148, 56, ecgOk ? '#39ff4a' : '#ef4444', 'II', '1 mV', ecgOk ? '+0.01' : '--');
-      drawChannel(ecgIBuf, 268, 42, ecgOk ? '#39ff4a' : '#ef4444', 'I', '1 mV', ecgOk ? '+0.02' : '--');
-      drawChannel(ecgIIIBuf, 388, 38, ecgOk ? '#39ff4a' : '#ef4444', 'III', '1 mV', ecgOk ? '+0.17' : '--');
-      drawChannel(plethBuf, 512, 46, spo2Ok ? '#ff6a2b' : '#475569', 'Pleth', '', '');
-      drawChannel(respBuf, 646, 44, ecgOk ? '#facc15' : '#475569', 'RESP', '', '');
+      drawChannel(ecgIIBuf, 105, 38, ecgOk ? '#39ff4a' : '#ef4444', 'II', '1mV', ecgOk ? '+0.01' : '--');
+      drawChannel(ecgIBuf, 190, 29, ecgOk ? '#39ff4a' : '#ef4444', 'I', '1mV', ecgOk ? '+0.02' : '--');
+      drawChannel(ecgIIIBuf, 276, 26, ecgOk ? '#39ff4a' : '#ef4444', 'III', '1mV', ecgOk ? '+0.17' : '--');
+      drawChannel(plethBuf, 364, 32, spo2Ok ? '#ff6a2b' : '#475569', 'Pleth', '', '');
+      drawChannel(respBuf, 460, 30, ecgOk ? '#facc15' : '#475569', 'RESP', '', '');
 
       ctx.fillStyle = ecgOk ? '#39ff4a' : '#ef4444';
-      ctx.font = 'bold 24px monospace';
-      ctx.fillText('HR', rightX + 18, 96);
-      ctx.font = 'bold 138px monospace';
-      ctx.fillText(ecgOk ? String(hrVal) : '--', rightX + 135, 224);
+      ctx.font = 'bold 18px monospace';
+      ctx.fillText('HR', rightX + 14, 68);
+      ctx.font = 'bold 96px monospace';
+      ctx.fillText(ecgOk ? String(hrVal) : '--', rightX + 110, 160);
 
       ctx.fillStyle = spo2Ok ? '#ff6a2b' : '#475569';
-      ctx.font = 'bold 24px monospace';
-      ctx.fillText('%SpO2', rightX + 18, 290);
+      ctx.font = 'bold 18px monospace';
+      ctx.fillText('%SpO2', rightX + 14, 206);
       ctx.fillStyle = '#e2e8f0';
-      ctx.font = '18px monospace';
-      ctx.fillText('PI 2.3', rightX + 135, 290);
+      ctx.font = '14px monospace';
+      ctx.fillText('PI 2.3', rightX + 110, 206);
       ctx.fillStyle = '#39ff4a';
-      ctx.fillText(`PR ${spo2Ok ? prVal : '--'}`, rightX + 315, 290);
+      ctx.fillText(`PR ${spo2Ok ? prVal : '--'}`, rightX + 250, 206);
       ctx.fillStyle = spo2Ok ? '#ff6a2b' : '#475569';
-      ctx.font = 'bold 118px monospace';
-      ctx.fillText(spo2Ok ? String(spo2Val) : '--', rightX + 135, 412);
+      ctx.font = 'bold 84px monospace';
+      ctx.fillText(spo2Ok ? String(spo2Val) : '--', rightX + 110, 294);
 
       ctx.fillStyle = nibpOk ? '#f8fafc' : '#64748b';
-      ctx.font = 'bold 22px monospace';
-      ctx.fillText('NIBP mmHg', rightX + 18, 474);
+      ctx.font = 'bold 16px monospace';
+      ctx.fillText('NIBP mmHg', rightX + 14, 336);
       ctx.fillStyle = '#38bdf8';
-      ctx.font = 'bold 20px monospace';
-      ctx.fillText('MANU', rightX + 335, 474);
+      ctx.font = 'bold 15px monospace';
+      ctx.fillText('MANU', rightX + 265, 336);
       ctx.fillStyle = nibpOk ? '#f8fafc' : '#64748b';
-      ctx.font = 'bold 72px monospace';
-      ctx.fillText(nibpOk ? '118' : '--', rightX + 26, 550);
-      ctx.font = 'bold 64px monospace';
-      ctx.fillText(nibpOk ? '72' : '--', rightX + 250, 550);
-      ctx.font = '22px monospace';
-      ctx.fillText(nibpOk ? '(87)' : 'OFF', rightX + 350, 550);
+      ctx.font = 'bold 52px monospace';
+      ctx.fillText(nibpOk ? '118' : '--', rightX + 20, 392);
+      ctx.font = 'bold 46px monospace';
+      ctx.fillText(nibpOk ? '72' : '--', rightX + 195, 392);
+      ctx.font = '16px monospace';
+      ctx.fillText(nibpOk ? '(87)' : 'OFF', rightX + 275, 392);
 
       ctx.fillStyle = ecgOk ? '#facc15' : '#64748b';
-      ctx.font = 'bold 22px monospace';
-      ctx.fillText('RR', rightX + 18, 616);
-      ctx.font = 'bold 76px monospace';
-      ctx.fillText(ecgOk ? String(rrVal) : '--', rightX + 235, 678);
+      ctx.font = 'bold 16px monospace';
+      ctx.fillText('RR', rightX + 14, 438);
+      ctx.font = 'bold 54px monospace';
+      ctx.fillText(ecgOk ? String(rrVal) : '--', rightX + 185, 484);
 
       monitorTexture.needsUpdate = true;
     }
@@ -315,15 +320,18 @@
 
     function applyScreenTexture(obj) {
       applyTextureFlip();
-      const mat = new THREE.MeshBasicMaterial({ map: monitorTexture, side: THREE.FrontSide });
+      screenMaterial = new THREE.MeshBasicMaterial({
+        map: monitorTexture,
+        side: useBackSide ? THREE.BackSide : THREE.FrontSide
+      });
       if (obj.isMesh) {
-        obj.material = mat;
+        obj.material = screenMaterial;
         return true;
       }
       let applied = false;
       obj.traverse((child) => {
         if (child.isMesh) {
-          child.material = mat;
+          child.material = screenMaterial;
           applied = true;
         }
       });
@@ -340,7 +348,7 @@
         nibpOk ? 'NIBP' : null
       ].filter(Boolean);
       document.getElementById('debug').textContent =
-        `Active (${activeGroups.length}/3): ${activeGroups.join(', ') || 'none'} | Flip X:${flipX ? 'ON' : 'OFF'} Y:${flipY ? 'ON' : 'OFF'}`;
+        `Active (${activeGroups.length}/3): ${activeGroups.join(', ') || 'none'} | X:${flipX ? 'ON' : 'OFF'} Y:${flipY ? 'ON' : 'OFF'} Side:${useBackSide ? 'Back' : 'Front'}`;
     }
 
     function bindSceneSensors(model) {
@@ -490,6 +498,11 @@
       } else if (k === 'v') {
         flipY = !flipY;
         applyTextureFlip();
+        updateHudDebug();
+      } else if (k === 'b' && screenMaterial) {
+        useBackSide = !useBackSide;
+        screenMaterial.side = useBackSide ? THREE.BackSide : THREE.FrontSide;
+        screenMaterial.needsUpdate = true;
         updateHudDebug();
       }
     });
