@@ -11,7 +11,7 @@
       background: rgba(15, 23, 42, 0.88); color: #e2e8f0;
       font-family: Tahoma, Arial, sans-serif; font-size: 13px;
       padding: 10px 14px; border-radius: 8px; border: 1px solid rgba(148,163,184,0.3);
-      line-height: 1.6; pointer-events: none; max-width: 390px;
+      line-height: 1.6; pointer-events: none; max-width: 410px;
     }
     #hud b { color: #38bdf8; }
     #debug { font-size: 11px; color: #94a3b8; margin-top: 4px; }
@@ -27,7 +27,7 @@
 </head>
 <body>
   <div id="hud">
-    <div><b>السحب:</b> اسحب القطعة بعيداً لفصلها، ورجّعها لتركيبها</div>
+    <div><b>السحب:</b> اسحب القطعة لفصلها/تركيبها | <b>U:</b> قلب أفقي | <b>V:</b> قلب عمودي</div>
     <div id="status">الحالة: جاري تحميل الموديل...</div>
     <div id="debug"></div>
   </div>
@@ -85,6 +85,19 @@
     const ctx = monitorCanvas.getContext('2d');
     const monitorTexture = new THREE.CanvasTexture(monitorCanvas);
     monitorTexture.flipY = false;
+
+    let flipX = false;
+    let flipY = false;
+
+    function applyTextureFlip() {
+      monitorTexture.wrapS = THREE.RepeatWrapping;
+      monitorTexture.wrapT = THREE.RepeatWrapping;
+      monitorTexture.repeat.x = flipX ? -1 : 1;
+      monitorTexture.offset.x = flipX ? 1 : 0;
+      monitorTexture.repeat.y = flipY ? -1 : 1;
+      monitorTexture.offset.y = flipY ? 1 : 0;
+      monitorTexture.needsUpdate = true;
+    }
 
     const waveWidth = 830;
     let sweepX = 0;
@@ -155,7 +168,6 @@
       ctx.fillStyle = '#04070a';
       ctx.fillRect(0, 0, monitorCanvas.width, monitorCanvas.height);
 
-      // شريط علوي K12
       ctx.fillStyle = '#10161d';
       ctx.fillRect(0, 0, monitorCanvas.width, 58);
       ctx.fillStyle = '#e2e8f0';
@@ -231,27 +243,24 @@
       drawChannel(plethBuf, 512, 46, spo2Ok ? '#ff6a2b' : '#475569', 'Pleth', '', '');
       drawChannel(respBuf, 646, 44, ecgOk ? '#facc15' : '#475569', 'RESP', '', '');
 
-      // 1. ECG -> HR
       ctx.fillStyle = ecgOk ? '#39ff4a' : '#ef4444';
       ctx.font = 'bold 24px monospace';
       ctx.fillText('HR', rightX + 18, 96);
       ctx.font = 'bold 138px monospace';
       ctx.fillText(ecgOk ? String(hrVal) : '--', rightX + 135, 224);
 
-      // 2. SpO2 -> %SpO2 & PR
       ctx.fillStyle = spo2Ok ? '#ff6a2b' : '#475569';
       ctx.font = 'bold 24px monospace';
       ctx.fillText('%SpO2', rightX + 18, 290);
       ctx.fillStyle = '#e2e8f0';
       ctx.font = '18px monospace';
       ctx.fillText('PI 2.3', rightX + 135, 290);
-      ctx.fillStyle = spo2Ok ? '#39ff4a' : '#475569';
+      ctx.fillStyle = '#39ff4a';
       ctx.fillText(`PR ${spo2Ok ? prVal : '--'}`, rightX + 315, 290);
       ctx.fillStyle = spo2Ok ? '#ff6a2b' : '#475569';
       ctx.font = 'bold 118px monospace';
       ctx.fillText(spo2Ok ? String(spo2Val) : '--', rightX + 135, 412);
 
-      // 3. NIBP -> الضغط
       ctx.fillStyle = nibpOk ? '#f8fafc' : '#64748b';
       ctx.font = 'bold 22px monospace';
       ctx.fillText('NIBP mmHg', rightX + 18, 474);
@@ -266,7 +275,6 @@
       ctx.font = '22px monospace';
       ctx.fillText(nibpOk ? '(87)' : 'OFF', rightX + 350, 550);
 
-      // RR مرتبط فقط بالـ ECG
       ctx.fillStyle = ecgOk ? '#facc15' : '#64748b';
       ctx.font = 'bold 22px monospace';
       ctx.fillText('RR', rightX + 18, 616);
@@ -306,7 +314,8 @@
     }
 
     function applyScreenTexture(obj) {
-      const mat = new THREE.MeshBasicMaterial({ map: monitorTexture, side: THREE.DoubleSide });
+      applyTextureFlip();
+      const mat = new THREE.MeshBasicMaterial({ map: monitorTexture, side: THREE.FrontSide });
       if (obj.isMesh) {
         obj.material = mat;
         return true;
@@ -331,7 +340,7 @@
         nibpOk ? 'NIBP' : null
       ].filter(Boolean);
       document.getElementById('debug').textContent =
-        `Active Groups (${activeGroups.length}/3): ${activeGroups.join(', ') || 'none'}`;
+        `Active (${activeGroups.length}/3): ${activeGroups.join(', ') || 'none'} | Flip X:${flipX ? 'ON' : 'OFF'} Y:${flipY ? 'ON' : 'OFF'}`;
     }
 
     function bindSceneSensors(model) {
@@ -470,6 +479,19 @@
       updateHudDebug();
       activeSensor = null;
       controls.enabled = true;
+    });
+
+    window.addEventListener('keydown', (e) => {
+      const k = e.key.toLowerCase();
+      if (k === 'u') {
+        flipX = !flipX;
+        applyTextureFlip();
+        updateHudDebug();
+      } else if (k === 'v') {
+        flipY = !flipY;
+        applyTextureFlip();
+        updateHudDebug();
+      }
     });
 
     window.addEventListener('resize', () => {
