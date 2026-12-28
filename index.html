@@ -11,7 +11,7 @@
       background: rgba(15, 23, 42, 0.88); color: #e2e8f0;
       font-family: Tahoma, Arial, sans-serif; font-size: 13px;
       padding: 10px 14px; border-radius: 8px; border: 1px solid rgba(148,163,184,0.3);
-      line-height: 1.6; pointer-events: none; max-width: 440px;
+      line-height: 1.6; pointer-events: none; max-width: 460px;
     }
     #hud b { color: #38bdf8; }
     #debug { font-size: 11px; color: #94a3b8; margin-top: 4px; }
@@ -49,7 +49,15 @@
       pad_LL:        { aliases: ['pad_LL', 'ECG_LL', 'ecg_ll'], socketKeywords: ['ll', 'ecg_ll'] }
     };
 
-    const MONITOR_ALIASES = ['Monitor_Screen', 'monitor_screen', 'Monitor', 'Screen', 'BlackScreen'];
+    // أولوية صارمة للشاشة المنفصلة فقط (بدون Monitor الجسم)
+    const MONITOR_PRIORITY = [
+      'monitor_screen.001',
+      'monitor_screen_001',
+      'monitor_screen',
+      'screen.001',
+      'screen',
+      'blackscreen'
+    ];
 
     const attachedState = {
       NIBP_cuff: true,
@@ -93,6 +101,7 @@
     let flipY = false;
     let useBackSide = false;
     let screenMaterial = null;
+    let boundScreenName = 'MISSING';
 
     function applyTextureFlip() {
       monitorTexture.wrapS = THREE.RepeatWrapping;
@@ -304,6 +313,33 @@
       return found;
     }
 
+    function findMonitorScreen(root) {
+      const mapByName = new Map();
+      root.traverse((obj) => {
+        if (obj.name) {
+          const key = obj.name.toLowerCase();
+          if (!mapByName.has(key)) mapByName.set(key, obj);
+        }
+      });
+
+      for (const candidate of MONITOR_PRIORITY) {
+        if (mapByName.has(candidate)) {
+          return mapByName.get(candidate);
+        }
+      }
+
+      let fallback = null;
+      root.traverse((obj) => {
+        if (!fallback && obj.name) {
+          const key = obj.name.toLowerCase();
+          if (key.includes('screen') || key.includes('blackscreen')) {
+            fallback = obj;
+          }
+        }
+      });
+      return fallback;
+    }
+
     function findSocketByKeywords(root, keywords, excludeObj) {
       let found = null;
       root.traverse((obj) => {
@@ -348,7 +384,7 @@
         nibpOk ? 'NIBP' : null
       ].filter(Boolean);
       document.getElementById('debug').textContent =
-        `Active (${activeGroups.length}/3): ${activeGroups.join(', ') || 'none'} | X:${flipX ? 'ON' : 'OFF'} Y:${flipY ? 'ON' : 'OFF'} Side:${useBackSide ? 'Back' : 'Front'}`;
+        `Active (${activeGroups.length}/3): ${activeGroups.join(', ') || 'none'} | Screen: ${boundScreenName} | X:${flipX ? 'ON' : 'OFF'} Y:${flipY ? 'ON' : 'OFF'} Side:${useBackSide ? 'Back' : 'Front'}`;
     }
 
     function bindSceneSensors(model) {
@@ -369,7 +405,8 @@
         }
       });
 
-      const screenObj = findByAliases(model, MONITOR_ALIASES);
+      const screenObj = findMonitorScreen(model);
+      boundScreenName = screenObj?.name || 'MISSING';
       const screenOk = screenObj ? applyScreenTexture(screenObj) : false;
 
       Object.entries(SENSOR_CONFIG).forEach(([sensorKey, cfg]) => {
@@ -390,7 +427,7 @@
       });
 
       document.getElementById('status').textContent =
-        `القطع: ${foundSensors.length}/5 | Sockets: ${foundSockets.length}/5 | الشاشة: ${screenOk ? 'OK' : 'MISSING'}`;
+        `القطع: ${foundSensors.length}/5 | Sockets: ${foundSockets.length}/5 | الشاشة: ${boundScreenName}`;
       updateHudDebug();
     }
 
