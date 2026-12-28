@@ -6,15 +6,6 @@
   <title>OR Simulator - K12 Patient Monitor</title>
   <style>
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0a0f14; }
-    #hud {
-      position: fixed; top: 12px; right: 12px; z-index: 10;
-      background: rgba(15, 23, 42, 0.88); color: #e2e8f0;
-      font-family: Tahoma, Arial, sans-serif; font-size: 13px;
-      padding: 10px 14px; border-radius: 8px; border: 1px solid rgba(148,163,184,0.3);
-      line-height: 1.6; pointer-events: none; max-width: 460px;
-    }
-    #hud b { color: #38bdf8; }
-    #debug { font-size: 11px; color: #94a3b8; margin-top: 4px; }
   </style>
   <script type="importmap">
     {
@@ -26,12 +17,6 @@
   </script>
 </head>
 <body>
-  <div id="hud">
-    <div><b>السحب:</b> فصل/تركيب | <b>U:</b> أفقي | <b>V:</b> عمودي | <b>B:</b> وجه أمامي/خلفي</div>
-    <div id="status">الحالة: جاري تحميل الموديل...</div>
-    <div id="debug"></div>
-  </div>
-
   <script type="module">
     import * as THREE from 'three';
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -49,7 +34,6 @@
       pad_LL:        { aliases: ['pad_LL', 'ECG_LL', 'ecg_ll'], socketKeywords: ['ll', 'ecg_ll'] }
     };
 
-    // أولوية صارمة للشاشة المنفصلة فقط (بدون Monitor الجسم)
     const MONITOR_PRIORITY = [
       'monitor_screen.001',
       'monitor_screen_001',
@@ -81,12 +65,12 @@
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
 
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x475569, 1.3));
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x475569, 1.35));
     const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
     dirLight.position.set(5, 10, 7);
     scene.add(dirLight);
 
-    // ===== شاشة K12 بمقاس 1024x512 لتجنب Resize في WebGL1 =====
+    // ===== شاشة K12 بمقاس 1024x512 =====
     const monitorCanvas = document.createElement('canvas');
     monitorCanvas.width = 1024;
     monitorCanvas.height = 512;
@@ -97,11 +81,11 @@
     monitorTexture.minFilter = THREE.LinearFilter;
     monitorTexture.magFilter = THREE.LinearFilter;
 
-    let flipX = false;
+    // تعديل الانعكاس الأفقي كإعداد افتراضي
+    let flipX = true;
     let flipY = false;
     let useBackSide = false;
     let screenMaterial = null;
-    let boundScreenName = 'MISSING';
 
     function applyTextureFlip() {
       monitorTexture.wrapS = THREE.RepeatWrapping;
@@ -374,28 +358,23 @@
       return applied;
     }
 
-    function updateHudDebug() {
-      const ecgOk = attachedState.pad_RA && attachedState.pad_LA && attachedState.pad_LL;
-      const spo2Ok = attachedState.SpO2_oximeter;
-      const nibpOk = attachedState.NIBP_cuff;
-      const activeGroups = [
-        ecgOk ? 'ECG' : null,
-        spo2Ok ? 'SpO2' : null,
-        nibpOk ? 'NIBP' : null
-      ].filter(Boolean);
-      document.getElementById('debug').textContent =
-        `Active (${activeGroups.length}/3): ${activeGroups.join(', ') || 'none'} | Screen: ${boundScreenName} | X:${flipX ? 'ON' : 'OFF'} Y:${flipY ? 'ON' : 'OFF'} Side:${useBackSide ? 'Back' : 'Front'}`;
-    }
-
     function bindSceneSensors(model) {
       draggableObjects.length = 0;
-      const foundSockets = [];
-      const foundSensors = [];
-
       model.updateMatrixWorld(true);
 
+      // تلوين المريض بلون بشرة واضح بدل الأسود (بسبب غياب pat_Patient.png)
+      const skinMaterial = new THREE.MeshLambertMaterial({ color: 0xdcb898 });
       model.traverse((obj) => {
-        if (obj.isMesh && obj.material) {
+        if (!obj.isMesh) return;
+        const objName = (obj.name || '').toLowerCase();
+        const parentName = (obj.parent?.name || '').toLowerCase();
+
+        if (objName.includes('patient') || parentName.includes('patient')) {
+          obj.material = skinMaterial;
+          return;
+        }
+
+        if (obj.material) {
           const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
           mats.forEach((m) => {
             if (m && m.color && m.color.getHex() === 0x000000 && !m.map) {
@@ -406,15 +385,13 @@
       });
 
       const screenObj = findMonitorScreen(model);
-      boundScreenName = screenObj?.name || 'MISSING';
-      const screenOk = screenObj ? applyScreenTexture(screenObj) : false;
+      if (screenObj) applyScreenTexture(screenObj);
 
       Object.entries(SENSOR_CONFIG).forEach(([sensorKey, cfg]) => {
         const sensorObj = findByAliases(model, cfg.aliases);
         if (sensorObj) {
           sensorObj.userData.sensorKey = sensorKey;
           draggableObjects.push(sensorObj);
-          foundSensors.push(sensorKey);
           initialWorldPositions[sensorKey] = sensorObj.getWorldPosition(new THREE.Vector3());
           attachedState[sensorKey] = true;
         }
@@ -422,13 +399,8 @@
         const socketObj = findSocketByKeywords(model, cfg.socketKeywords, sensorObj);
         if (socketObj) {
           sockets[sensorKey] = socketObj;
-          foundSockets.push(sensorKey);
         }
       });
-
-      document.getElementById('status').textContent =
-        `القطع: ${foundSensors.length}/5 | Sockets: ${foundSockets.length}/5 | الشاشة: ${boundScreenName}`;
-      updateHudDebug();
     }
 
     const loader = new FBXLoader();
@@ -449,7 +421,6 @@
       undefined,
       (err) => {
         console.error('FBX load error:', err);
-        document.getElementById('status').textContent = 'خطأ بتحميل FBX — راجع Console (F12)';
       }
     );
 
@@ -521,7 +492,6 @@
         attachedState[key] = distFromOrigin <= DETACH_DISTANCE;
       }
 
-      updateHudDebug();
       activeSensor = null;
       controls.enabled = true;
     });
@@ -531,16 +501,13 @@
       if (k === 'u') {
         flipX = !flipX;
         applyTextureFlip();
-        updateHudDebug();
       } else if (k === 'v') {
         flipY = !flipY;
         applyTextureFlip();
-        updateHudDebug();
       } else if (k === 'b' && screenMaterial) {
         useBackSide = !useBackSide;
         screenMaterial.side = useBackSide ? THREE.BackSide : THREE.FrontSide;
         screenMaterial.needsUpdate = true;
-        updateHudDebug();
       }
     });
 
