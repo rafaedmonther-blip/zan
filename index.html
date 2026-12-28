@@ -87,8 +87,8 @@
 
     let useBackSide = false;
     let screenMaterial = null;
-    // تحكم مستقل بقلب مربعات الأرقام فقط (مفتاح N يبدّلها)
-    let mirrorNumBoxes = true;
+    // افتراضياً بدون قلب حتى يقرأ الرقم طبيعي؛ مفتاح N يقلبه بمكانه
+    let mirrorNumBoxes = false;
 
     const waveWidth = 664;
     let sweepX = 0;
@@ -135,25 +135,34 @@
       ctx.restore();
     }
 
-    // رسم مربع رقم مستقل مع إمكانية قلب محتوى المربع فقط
+    // رسم مربع الرقم مع قلب داخلي حول مركزه الحقيقي (بدون إزاحة للجهة الثانية)
     function drawNumBox(text, x, y, w, h, font, color, align = 'right') {
       ctx.save();
       ctx.beginPath();
       ctx.rect(x, y, w, h);
       ctx.clip();
 
-      if (mirrorNumBoxes) {
-        ctx.translate(x + w / 2, y + h / 2);
-        ctx.scale(-1, 1);
-        ctx.translate(-(x + w / 2), -(y + h / 2));
-      }
-
       ctx.font = font;
       ctx.fillStyle = color;
       ctx.textBaseline = 'alphabetic';
-      const drawX = align === 'right' ? x + w - 8 : (align === 'center' ? x + w / 2 : x + 8);
-      ctx.textAlign = align;
-      ctx.fillText(text, drawX, y + h - 10);
+      ctx.textAlign = 'left';
+
+      const textWidth = ctx.measureText(text).width;
+      let startX = x + 8;
+      if (align === 'right') startX = x + w - 8 - textWidth;
+      else if (align === 'center') startX = x + (w - textWidth) / 2;
+
+      const baselineY = y + h - 10;
+      const centerX = startX + textWidth / 2;
+
+      if (mirrorNumBoxes) {
+        ctx.translate(centerX, baselineY);
+        ctx.scale(-1, 1);
+        ctx.textAlign = 'center';
+        ctx.fillText(text, 0, 0);
+      } else {
+        ctx.fillText(text, startX, baselineY);
+      }
       ctx.restore();
     }
 
@@ -255,19 +264,19 @@
       drawChannel(plethBuf, 364, 32, spo2Ok ? '#ff6a2b' : '#475569', 'Pleth', '', '');
       drawChannel(respBuf, 460, 30, ecgOk ? '#facc15' : '#475569', 'RESP', '', '');
 
-      // 1. HR (مربع الرقم فقط)
+      // 1. HR
       const hrColor = ecgOk ? '#39ff4a' : '#ef4444';
       drawText('HR', rightX + 14, 68, 'bold 18px monospace', hrColor);
       drawNumBox(ecgOk ? String(hrVal) : '--', rightX + 70, 52, 260, 122, 'bold 96px monospace', hrColor, 'right');
 
-      // 2. SpO2 + PR (مربع الرقم فقط)
+      // 2. SpO2 + PR
       const spo2Color = spo2Ok ? '#ff6a2b' : '#475569';
       drawText('%SpO2', rightX + 14, 206, 'bold 18px monospace', spo2Color);
       drawText('PI 2.3', rightX + 110, 206, '14px monospace', '#e2e8f0');
       drawText(`PR ${spo2Ok ? prVal : '--'}`, rightX + 250, 206, '14px monospace', spo2Ok ? '#39ff4a' : '#475569');
       drawNumBox(spo2Ok ? String(spo2Val) : '--', rightX + 70, 214, 260, 118, 'bold 84px monospace', spo2Color, 'right');
 
-      // 3. NIBP (مربعات الضغط فقط)
+      // 3. NIBP
       const nibpColor = nibpOk ? '#f8fafc' : '#64748b';
       drawText('NIBP mmHg', rightX + 14, 336, 'bold 16px monospace', nibpColor);
       drawText('MANU', rightX + 265, 336, 'bold 15px monospace', '#38bdf8');
@@ -275,7 +284,7 @@
       drawNumBox(nibpOk ? '72' : '--', rightX + 170, 344, 105, 58, 'bold 46px monospace', nibpColor, 'center');
       drawNumBox(nibpOk ? '(87)' : 'OFF', rightX + 275, 344, 62, 58, '16px monospace', nibpColor, 'center');
 
-      // 4. RR (مربع الرقم فقط)
+      // 4. RR
       const rrColor = ecgOk ? '#facc15' : '#64748b';
       drawText('RR', rightX + 14, 438, 'bold 16px monospace', rrColor);
       drawNumBox(ecgOk ? String(rrVal) : '--', rightX + 120, 444, 210, 62, 'bold 54px monospace', rrColor, 'right');
